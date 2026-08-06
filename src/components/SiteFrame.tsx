@@ -1,5 +1,6 @@
 'use client'
 import { usePathname } from 'next/navigation'
+import { useState, useEffect } from 'react'
 import Navbar from './Navbar'
 import Footer from './Footer'
 import Preloader from './Preloader'
@@ -11,7 +12,16 @@ import WhatsAppWidget from './WhatsAppWidget'
  */
 export default function SiteFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const isAdmin = pathname?.startsWith('/admin')
+  const [isAdminSubdomain, setIsAdminSubdomain] = useState(false)
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.hostname.startsWith('admin.')) {
+      setIsAdminSubdomain(true)
+    }
+  }, [])
+
+  const isHostAdmin = typeof window !== 'undefined' && window.location.hostname.startsWith('admin.')
+  const isAdmin = pathname?.startsWith('/admin') || isAdminSubdomain || isHostAdmin
 
   if (isAdmin) {
     return <main className="flex-1">{children}</main>
