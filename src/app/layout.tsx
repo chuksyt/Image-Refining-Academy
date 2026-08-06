@@ -1,10 +1,9 @@
 import type { Metadata } from 'next'
+import { headers } from 'next/headers'
 import './globals.css'
 import SiteFrame from '@/components/SiteFrame'
 
 // Base URL used to resolve Open Graph / canonical URLs.
-// Override with NEXT_PUBLIC_SITE_URL once a custom domain is connected;
-// default to the custom domain.
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://imagerefiningacademy.com'
 
 const title = 'Image Refining Academy — Etiquette & Image Training'
@@ -45,12 +44,16 @@ export const metadata: Metadata = {
   },
 }
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const headersList = await headers()
+  const host = headersList.get('host') || ''
+  const isAdminHeader = headersList.get('x-is-admin-subdomain') === '1'
+  const isAdmin = isAdminHeader || host.startsWith('admin.')
+
   return (
     <html lang="en" className="h-full antialiased" suppressHydrationWarning>
       <head>
-        {/* Apply the saved theme before first paint to avoid a flash of the wrong theme.
-            No stored preference → attribute stays unset → CSS follows the OS setting. */}
+        {/* Apply the saved theme before first paint to avoid a flash of the wrong theme. */}
         <script
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var t=localStorage.getItem('theme');if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();`,
@@ -63,7 +66,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script src="https://js.paystack.co/v1/inline.js" async />
       </head>
       <body className="min-h-full flex flex-col bg-white text-gray-900 dark:bg-gray-950 dark:text-gray-200">
-        <SiteFrame>{children}</SiteFrame>
+        <SiteFrame isAdmin={isAdmin}>{children}</SiteFrame>
       </body>
     </html>
   )

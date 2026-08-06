@@ -4,6 +4,7 @@ import type { NextRequest } from 'next/server'
 export function middleware(request: NextRequest) {
   const host = request.headers.get('host') || ''
   const url = request.nextUrl.clone()
+  const requestHeaders = new Headers(request.headers)
 
   // 1. If someone visits imagerefiningacademy.com/admin, redirect to admin.imagerefiningacademy.com
   if (!host.startsWith('admin.') && url.pathname.startsWith('/admin')) {
@@ -18,16 +19,19 @@ export function middleware(request: NextRequest) {
 
   // 2. If request comes to admin.imagerefiningacademy.com
   if (host.startsWith('admin.')) {
-    // Serving root '/' or any subpath on admin. subdomain -> rewrite to internal /admin route
+    requestHeaders.set('x-is-admin-subdomain', '1')
+
     if (url.pathname === '/') {
       url.pathname = '/admin'
-      return NextResponse.rewrite(url)
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } })
     }
 
     if (!url.pathname.startsWith('/admin') && !url.pathname.startsWith('/api') && !url.pathname.startsWith('/_next')) {
       url.pathname = `/admin${url.pathname}`
-      return NextResponse.rewrite(url)
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } })
     }
+
+    return NextResponse.next({ request: { headers: requestHeaders } })
   }
 
   return NextResponse.next()
