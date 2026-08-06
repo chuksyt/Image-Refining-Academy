@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Resend } from 'resend'
 
-const resend = new Resend(process.env.RESEND_API_KEY)
-
 export async function POST(req: NextRequest) {
   try {
     const { email } = await req.json()
@@ -15,6 +13,8 @@ export async function POST(req: NextRequest) {
       console.error('Newsletter: RESEND_API_KEY or RESEND_AUDIENCE_ID is not set')
       return NextResponse.json({ error: 'Newsletter service not configured' }, { status: 500 })
     }
+
+    const resend = new Resend(process.env.RESEND_API_KEY)
 
     const { error } = await resend.contacts.create({
       email,

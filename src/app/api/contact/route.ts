@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { Resend } from 'resend'
 
-const resend = new Resend(process.env.RESEND_API_KEY)
-
 // Where contact form submissions are delivered.
 // NOTE: while using Resend's onboarding@resend.dev test sender, this MUST be
 // the email the Resend account is registered with (imagerefining7@gmail.com).
@@ -22,6 +20,8 @@ export async function POST(req: NextRequest) {
       console.error('RESEND_API_KEY is not set — cannot send contact email')
       return NextResponse.json({ error: 'Email service not configured' }, { status: 500 })
     }
+
+    const resend = new Resend(process.env.RESEND_API_KEY)
 
     const { error } = await resend.emails.send({
       from: 'Image Refining Academy <onboarding@resend.dev>',
