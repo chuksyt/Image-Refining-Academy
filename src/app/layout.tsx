@@ -1,16 +1,11 @@
 import type { Metadata } from 'next'
-import { Analytics } from '@vercel/analytics/next'
 import './globals.css'
 import SiteFrame from '@/components/SiteFrame'
 
 // Base URL used to resolve Open Graph / canonical URLs.
 // Override with NEXT_PUBLIC_SITE_URL once a custom domain is connected;
-// otherwise falls back to the Vercel production URL, then localhost.
-const siteUrl =
-  process.env.NEXT_PUBLIC_SITE_URL ||
-  (process.env.VERCEL_PROJECT_PRODUCTION_URL
-    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-    : 'http://localhost:3000')
+// default to the custom domain.
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://imagerefiningacademy.com'
 
 const title = 'Image Refining Academy — Etiquette & Image Training'
 const description =
@@ -69,7 +64,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-full flex flex-col bg-white text-gray-900 dark:bg-gray-950 dark:text-gray-200">
         <SiteFrame>{children}</SiteFrame>
-        <Analytics />
       </body>
     </html>
   )

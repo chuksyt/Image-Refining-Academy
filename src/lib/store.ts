@@ -1,29 +1,45 @@
 // NOTE: server-only module. Shared storage layer for all editable site content.
-// Imported exclusively by server components and route handlers — never by
-// client components (it pulls in @vercel/blob and node:fs).
+// Uses Cloudflare R2 (S3 API) in production, local files in dev, or read-only seed fallback.
 import { unstable_cache, revalidateTag } from 'next/cache'
-import { get, put, del } from '@vercel/blob'
+import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
-// Storage backends, in priority order:
-//   1. Vercel Blob   — when BLOB_READ_WRITE_TOKEN is set (production).
-//   2. Local file    — dev without a token, so editors work with zero setup.
-//   3. Read-only seed — production with no token (never breaks the site).
 const LOCAL_DIR = path.join(process.cwd(), '.cms-data')
 
-function hasBlob(): boolean {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN)
+export function hasR2(): boolean {
+  return Boolean(
+    process.env.R2_ACCOUNT_ID &&
+    process.env.R2_ACCESS_KEY_ID &&
+    process.env.R2_SECRET_ACCESS_KEY &&
+    process.env.R2_BUCKET_NAME
+  )
 }
 
-// Only fall back to the local file in dev — Vercel's filesystem is read-only.
 function isLocalFileMode(): boolean {
-  return !hasBlob() && process.env.NODE_ENV !== 'production'
+  return !hasR2() && process.env.NODE_ENV !== 'production'
 }
 
-/** True when saving is possible (Blob configured, or local dev). */
+/** True when saving is possible (Cloudflare R2 configured, or local dev). */
 export function storageWritable(): boolean {
-  return hasBlob() || isLocalFileMode()
+  return hasR2() || isLocalFileMode()
+}
+
+function getS3Client(): S3Client | null {
+  const accountId = process.env.R2_ACCOUNT_ID
+  const accessKeyId = process.env.R2_ACCESS_KEY_ID
+  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY
+
+  if (!accountId || !accessKeyId || !secretAccessKey) return null
+
+  return new S3Client({
+    region: 'auto',
+    endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+    credentials: {
+      accessKeyId,
+      secretAccessKey,
+    },
+  })
 }
 
 function cacheTag(key: string): string {
@@ -31,16 +47,21 @@ function cacheTag(key: string): string {
 }
 
 async function readJsonUncached<T>(key: string, fallback: T): Promise<T> {
-  if (hasBlob()) {
+  if (hasR2()) {
     try {
-      // useCache:false → read fresh from origin. The result is then held in the
-      // Next data cache (below) and only re-fetched when a write revalidates it.
-      const result = await get(key, { access: 'public', useCache: false })
-      if (!result || result.statusCode !== 200) return fallback
-      const data = await new Response(result.stream).json()
-      return (data ?? fallback) as T
+      const s3 = getS3Client()
+      if (!s3) return fallback
+      const res = await s3.send(
+        new GetObjectCommand({
+          Bucket: process.env.R2_BUCKET_NAME,
+          Key: key,
+        })
+      )
+      if (!res.Body) return fallback
+      const str = await res.Body.transformToString()
+      return JSON.parse(str) as T
     } catch (err) {
-      console.error(`[store] blob read failed for ${key}:`, err)
+      console.error(`[store] R2 read failed for ${key}:`, err)
       return fallback
     }
   }
@@ -59,14 +80,13 @@ async function readJsonUncached<T>(key: string, fallback: T): Promise<T> {
 
 /**
  * Read a JSON document by key (e.g. "blog/posts.json"). Cached in the Next data
- * cache and tagged so a write to the same key invalidates it — this keeps reads
- * off the Blob origin on every request while staying instantly fresh after edits.
+ * cache and tagged so a write to the same key invalidates it.
  */
 export async function readJson<T>(key: string, fallback: T): Promise<T> {
   const cached = unstable_cache(
     () => readJsonUncached(key, fallback),
     ['store', key],
-    { tags: [cacheTag(key)] },
+    { tags: [cacheTag(key)] }
   )
   return cached()
 }
@@ -75,46 +95,56 @@ export async function readJson<T>(key: string, fallback: T): Promise<T> {
 export async function writeJson<T>(key: string, data: T): Promise<void> {
   const json = JSON.stringify(data, null, 2)
 
-  if (hasBlob()) {
-    await put(key, json, {
-      access: 'public',
-      contentType: 'application/json',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-    })
+  if (hasR2()) {
+    const s3 = getS3Client()
+    if (!s3) throw new Error('Cloudflare R2 client misconfigured.')
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: process.env.R2_BUCKET_NAME,
+        Key: key,
+        Body: json,
+        ContentType: 'application/json',
+      })
+    )
   } else if (isLocalFileMode()) {
     const file = path.join(LOCAL_DIR, key)
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(file, json, 'utf8')
   } else {
     throw new Error(
-      'Storage is not configured — cannot save. Link a Vercel Blob store to this project (BLOB_READ_WRITE_TOKEN).',
+      'Cloudflare R2 Storage is not configured — cannot save. Add R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and R2_BUCKET_NAME to environment variables.'
     )
   }
 
-  // expire: 0 → purge with no stale-serve window, so edits show immediately.
   revalidateTag(cacheTag(key), { expire: 0 })
 }
 
 /**
- * Store an uploaded image and return a public URL for it. In production this
- * goes to Vercel Blob; in local dev it is written under public/gallery/uploads
- * so Next serves it statically.
+ * Store an uploaded image and return a public URL for it.
  */
 export async function uploadImage(
   filename: string,
   data: ArrayBuffer,
-  contentType: string,
+  contentType: string
 ): Promise<string> {
   const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_') || 'image'
 
-  if (hasBlob()) {
-    const res = await put(`gallery/uploads/${safeName}`, Buffer.from(data), {
-      access: 'public',
-      contentType,
-      addRandomSuffix: true,
-    })
-    return res.url
+  if (hasR2()) {
+    const s3 = getS3Client()
+    if (!s3) throw new Error('Cloudflare R2 client misconfigured.')
+    const uniqueKey = `gallery/uploads/${Date.now()}-${safeName}`
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: process.env.R2_BUCKET_NAME,
+        Key: uniqueKey,
+        Body: Buffer.from(data),
+        ContentType: contentType,
+      })
+    )
+    const publicUrl =
+      process.env.R2_PUBLIC_URL ||
+      `https://${process.env.R2_BUCKET_NAME}.${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`
+    return `${publicUrl.replace(/\/$/, '')}/${uniqueKey}`
   }
 
   if (isLocalFileMode()) {
@@ -125,19 +155,31 @@ export async function uploadImage(
     return `/gallery/uploads/${unique}`
   }
 
-  throw new Error('Storage is not configured — cannot upload images.')
+  throw new Error('Cloudflare R2 Storage is not configured — cannot upload images.')
 }
 
 /**
- * Delete a previously-uploaded image so removed gallery items don't orphan
- * files in storage. Only touches images we own (Blob-hosted or local uploads);
- * external/seed URLs are left alone.
+ * Delete a previously-uploaded image.
  */
 export async function deleteUpload(url: string): Promise<void> {
   if (!url) return
   try {
-    if (hasBlob() && url.includes('.public.blob.vercel-storage.com')) {
-      await del(url)
+    if (hasR2()) {
+      const s3 = getS3Client()
+      if (!s3) return
+      const publicUrl = process.env.R2_PUBLIC_URL || ''
+      let key = url
+      if (publicUrl && url.startsWith(publicUrl)) {
+        key = url.replace(publicUrl, '').replace(/^\//, '')
+      } else if (url.includes('gallery/uploads/')) {
+        key = 'gallery/uploads/' + url.split('gallery/uploads/')[1]
+      }
+      await s3.send(
+        new DeleteObjectCommand({
+          Bucket: process.env.R2_BUCKET_NAME,
+          Key: key,
+        })
+      )
     } else if (isLocalFileMode() && url.startsWith('/gallery/uploads/')) {
       await fs.rm(path.join(process.cwd(), 'public', url), { force: true })
     }

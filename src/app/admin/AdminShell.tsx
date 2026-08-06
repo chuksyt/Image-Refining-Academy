@@ -89,7 +89,7 @@ export default function AdminShell({
         <div className="max-w-6xl mx-auto px-6 pt-4">
           <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 text-sm rounded-xl px-4 py-3">
             <strong>Read-only:</strong> storage isn&apos;t configured, so changes can&apos;t be saved.
-            Link a Vercel Blob store (<code className="font-mono">BLOB_READ_WRITE_TOKEN</code>) to enable saving in production.
+            Set Cloudflare R2 keys (<code className="font-mono">R2_ACCOUNT_ID</code>, <code className="font-mono">R2_ACCESS_KEY_ID</code>, <code className="font-mono">R2_SECRET_ACCESS_KEY</code>, <code className="font-mono">R2_BUCKET_NAME</code>) in Cloudflare variables to enable saving.
           </div>
         </div>
       )}
